@@ -29,7 +29,7 @@ class RuntimeSmokeTest {
         NativeRuntime.load(model.absolutePath)
         try {
             var tokens=0
-            val output=NativeRuntime.generate(listOf("system" to "Reasoning effort: none","user" to "hi"),32,false,2) { p ->
+            val output=NativeRuntime.generate(listOf("system" to "Reasoning effort: none","user" to "hi"),32,false,CpuThreads.preferred()) { p ->
                 if(p.stage==NativeRuntime.Stage.GENERATE)tokens=maxOf(tokens,p.completed); true
             }
             assertTrue("ARM64 did not generate tokens",tokens>0)
@@ -42,7 +42,7 @@ class RuntimeSmokeTest {
         NativeRuntime.load(model.absolutePath)
         try {
             val stages=mutableSetOf<NativeRuntime.Stage>(); var tokens=0
-            val output=NativeRuntime.generate(listOf("system" to "Reasoning effort: none","user" to "hi"),64,false,2) { p ->
+            val output=NativeRuntime.generate(listOf("system" to "Reasoning effort: none","user" to "hi"),64,false,CpuThreads.clamp(7)) { p ->
                 stages.add(p.stage); if(p.stage==NativeRuntime.Stage.GENERATE)tokens=maxOf(tokens,p.completed); true
             }
             assertTrue("Missing prompt or streaming callbacks: $stages",stages.containsAll(NativeRuntime.Stage.entries))
@@ -57,9 +57,9 @@ class RuntimeSmokeTest {
         } finally { NativeRuntime.close() }
         // Exercise the exact user-facing path, not just a direct JNI call.
         val models=File(context.filesDir,"models").apply { mkdirs() }
-        val imported=File(models,"smoke.gguf"); model.copyTo(imported,overwrite=true)
+        val imported=File(models,"Superintelligence-1-F16.gguf"); model.copyTo(imported,overwrite=true)
         val prefs=context.getSharedPreferences("si",Context.MODE_PRIVATE)
-        prefs.edit().clear().putString("model",imported.name).putString("effort","none").putInt("threads",2).commit()
+        prefs.edit().clear().putString("model",imported.name).putString("effort","none").putInt("threads_fast",CpuThreads.preferred()).commit()
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             scenario.onActivity { activity ->
                 val root=activity.window.decorView

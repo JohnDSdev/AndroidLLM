@@ -27,8 +27,8 @@ static std::string string_arg(JNIEnv *e, jstring s) {
 extern "C" JNIEXPORT void JNICALL Java_com_johndsdev_androidllm_superintelligence_NativeRuntime_load(JNIEnv *e, jobject, jstring path) {
     std::lock_guard<std::mutex> guard(lock);
     try {
-        std::call_once(init, []{ llama_backend_init(); });
-        auto p = llama_model_default_params(); p.n_gpu_layers=0; p.use_extra_bufts=false;
+        std::call_once(init, []{ llama_backend_init(); __android_log_print(ANDROID_LOG_INFO,"AndroidLLM-SI","%s",llama_print_system_info()); });
+        auto p = llama_model_default_params(); p.n_gpu_layers=0; p.use_extra_bufts=true;
         auto *next=llama_model_load_from_file(string_arg(e,path).c_str(),p);
         if (!next) throw std::runtime_error("GGUF load failed; use the Superintelligence-1 GGUF from plasmova.");
         char arch[128]{};
@@ -131,7 +131,7 @@ extern "C" JNIEXPORT jbyteArray JNICALL Java_com_johndsdev_androidllm_superintel
         if(reasoning_prefilled) result="<think>";
         const int ctxSize=std::min(max_ctx,std::max(1024,((int)prompt.size()+max_tokens+39)/32*32));
         if(!report(e,listener,method,1,0,ctxSize,result)) return result_bytes(e,result);
-        auto cp=llama_context_default_params(); cp.n_ctx=ctxSize;cp.n_batch=64;cp.n_ubatch=64;cp.n_threads=threads;cp.n_threads_batch=threads;cp.offload_kqv=false;cp.op_offload=false;cp.flash_attn_type=LLAMA_FLASH_ATTN_TYPE_DISABLED;
+        auto cp=llama_context_default_params(); cp.n_ctx=ctxSize;cp.n_batch=128;cp.n_ubatch=128;cp.n_threads=std::clamp<int>(threads,1,8);cp.n_threads_batch=cp.n_threads;cp.offload_kqv=false;cp.op_offload=false;cp.flash_attn_type=LLAMA_FLASH_ATTN_TYPE_AUTO;
         DecodeDeadline deadline; deadline.started=now_ms(); cp.abort_callback=abort_decode; cp.abort_callback_data=&deadline;
         std::unique_ptr<llama_context,decltype(&llama_free)> ctx(llama_init_from_model(model,cp),llama_free);
         if(!ctx) throw std::runtime_error("Context creation failed");
@@ -149,8 +149,8 @@ extern "C" JNIEXPORT jbyteArray JNICALL Java_com_johndsdev_androidllm_superintel
             return true;
         };
         if(!report(e,listener,method,2,0,prompt.size(),result))return result_bytes(e,result);
-        for(size_t i=0;i<prompt.size()&&!stopped;i+=64) {
-            int n=std::min<size_t>(64,prompt.size()-i);
+        for(size_t i=0;i<prompt.size()&&!stopped;i+=128) {
+            int n=std::min<size_t>(128,prompt.size()-i);
             if(!decode(prompt.data()+i,n,"Prompt evaluation"))break;
             if(!report(e,listener,method,2,i+n,prompt.size(),result))break;
         }

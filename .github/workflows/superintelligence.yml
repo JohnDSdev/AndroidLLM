@@ -59,11 +59,11 @@ jobs:
       - name: Retrieve real model for smoke test
         run: |
           python3 - <<'PY'
-          import json, urllib.request, urllib.parse
+          import json, re, urllib.request, urllib.parse
           repo='plasmova/Superintelligence-1-GGUF'
           meta=json.load(urllib.request.urlopen('https://huggingface.co/api/models/'+repo,timeout=45))
           filenames=[f['rfilename'] for f in meta['siblings'] if f['rfilename'].lower().endswith('.gguf')]
-          name=next((f for f in filenames if 'q4_k_m' in f.lower()),None) or next(f for f in filenames if 'q8_0' in f.lower())
+          name=next(f for f in filenames if re.search(r'(?:^|[-_.])(?:fp16|f16)(?:[-_.]|$)', f.rsplit('/',1)[-1], re.I))
           urllib.request.urlretrieve('https://huggingface.co/'+repo+'/resolve/'+meta['sha']+'/'+urllib.parse.quote(name),'smoke.gguf')
           with open('smoke.gguf','rb') as f: assert f.read(4)==b'GGUF'
           print('Staged',name,'model revision',meta['sha'])
@@ -126,11 +126,11 @@ jobs:
       - name: Download model for native ARM64 test
         run: |
           python3 - <<'PY'
-          import json, urllib.request, urllib.parse
+          import json, re, urllib.request, urllib.parse
           repo='plasmova/Superintelligence-1-GGUF'
           meta=json.load(urllib.request.urlopen('https://huggingface.co/api/models/'+repo,timeout=45))
           names=[f['rfilename'] for f in meta['siblings'] if f['rfilename'].lower().endswith('.gguf')]
-          name=next((f for f in names if 'q4_k_m' in f.lower()),None) or next(f for f in names if 'q8_0' in f.lower())
+          name=next(f for f in names if re.search(r'(?:^|[-_.])(?:fp16|f16)(?:[-_.]|$)', f.rsplit('/',1)[-1], re.I))
           urllib.request.urlretrieve('https://huggingface.co/'+repo+'/resolve/'+meta['sha']+'/'+urllib.parse.quote(name),'smoke.gguf')
           with open('smoke.gguf','rb') as f: assert f.read(4)==b'GGUF'
           PY
@@ -173,7 +173,7 @@ jobs:
         run: |
           if gh release view si-experimental >/dev/null 2>&1; then
             gh release upload si-experimental AndroidLLM-SI.apk --clobber
-            gh release edit si-experimental --notes "v0.1.1: refreshed compact OLED UI, live generation, token counters, stop, and conservative selectable CPU threads. x86_64 emulator tested; physical ARM64 phone performance not verified."
+            gh release edit si-experimental --notes "v0.1.2: FP16 model recommended, seven CPU threads by default (up to eight), optimized modern ARM CPU kernels, and live thread count. Actual FP16 generation and install tested on x86_64 emulator; physical ARM64 phone speed not verified."
           else
-            gh release create si-experimental AndroidLLM-SI.apk --target "$GITHUB_SHA" --prerelease --title 'AndroidLLM SI experimental' --notes 'Separate application ID. CPU-only Superintelligence-1 GGUF, experimental search and calculator. APK passed install, live-token generation, low-effort cancellation, and real chat UI greeting on x86_64 Android emulator; ARM64 phone speed not benchmarked.'
+            gh release create si-experimental AndroidLLM-SI.apk --target "$GITHUB_SHA" --prerelease --title 'AndroidLLM SI experimental' --notes 'Separate application ID. CPU-only Superintelligence-1 FP16 GGUF, seven CPU threads by default, optimized modern ARM kernels, experimental search and calculator. APK passed install, live-token generation, low-effort cancellation, and real chat UI greeting on x86_64 Android emulator; ARM64 phone speed not benchmarked.'
           fi

@@ -29,7 +29,7 @@ class MainActivity : ComponentActivity() {
     private var busy = false
     private var mode = ToolProtocol.Mode.OFF
     private var effort = "none"
-    private var threads = 2
+    private var threads = CpuThreads.preferred()
     private var preview: TextView? = null
     private lateinit var cpuButton: ImageButton
     private lateinit var modelButton: TextView
@@ -57,7 +57,7 @@ class MainActivity : ComponentActivity() {
         window.decorView.systemUiVisibility = 0
         selected = prefs.getString("model", null)?.let { File(models, File(it).name) }?.takeIf { it.isFile }
         effort = prefs.getString("effort", "none") ?: "none"
-        threads = prefs.getInt("threads", 2).coerceIn(1,6)
+        threads = CpuThreads.clamp(prefs.getInt("threads_fast", CpuThreads.preferred()))
         runCatching {
             val saved = JSONArray(prefs.getString("chat", "[]")); for (i in 0 until saved.length()) { val m=saved.getJSONObject(i); messages.add(m.getString("role") to m.getString("text")) }
             var pending: String? = null
@@ -86,6 +86,15 @@ class MainActivity : ComponentActivity() {
         send=iconButton(R.drawable.si_send,"Send") { if(busy) { cancelled.set(true); runCatching { NativeRuntime.stop() }; setStatus("Stopping…") } else submit() }.apply { background=rounded(0xffd5eae0.toInt(),20); setColorFilter(0xff10221a.toInt()) }
         composer.addView(send,LinearLayout.LayoutParams(dp(40),dp(40))); root.addView(composer)
         setContentView(root); root.requestApplyInsets(); render(); updateControls()
+        if (selected != null && !ModelCatalog.isFp16(selected!!.name) && !prefs.getBoolean("fp16_switch_shown", false)) {
+            prefs.edit().putBoolean("fp16_switch_shown", true).apply()
+            val local = models.listFiles()?.firstOrNull { it.isFile && ModelCatalog.isFp16(it.name) }
+            if (local != null) task("Loading FP16…") { load(local) }
+            else AlertDialog.Builder(this).setTitle("Switch to FP16?")
+                .setMessage("Download the full-precision Superintelligence-1 GGUF (roughly 150 MB). The current model stays saved.")
+                .setPositiveButton("Download FP16") { _,_ -> downloadFp16() }
+                .setNegativeButton("Keep current",null).show()
+        }
     }
     private fun label(t: String,size: Float,color: Int=Color.WHITE)=TextView(this).apply { text=t; textSize=size; setTextColor(color); gravity=Gravity.CENTER_VERTICAL }
     private fun chip(t:String,cb:()->Unit)=label(t,12f,0xffc4ccc7.toInt()).apply {
@@ -100,7 +109,7 @@ class MainActivity : ComponentActivity() {
         transcript.removeAllViews(); preview=null
         if(messages.isEmpty() && selected==null) {
             val empty=LinearLayout(this).apply { gravity=Gravity.CENTER; orientation=LinearLayout.VERTICAL }
-            empty.addView(chip("Download a model") { showModels() },LinearLayout.LayoutParams(-2,dp(44)))
+            empty.addView(chip("Download SI-1 FP16") { downloadFp16() },LinearLayout.LayoutParams(-2,dp(44)))
             transcript.addView(empty,LinearLayout.LayoutParams(-1,-1))
         }
         for ((role,text) in messages) {
@@ -125,7 +134,7 @@ class MainActivity : ComponentActivity() {
     private fun ui(block:()->Unit) { runOnUiThread { if(!isDestroyed) block() } }
     private fun updateControls() {
         val name=selected?.name?.substringBeforeLast('.')?.replace("Superintelligence-1","SI-1",ignoreCase=true)
-        modelButton.text=if(name==null) "Get model ▾" else "$name ▾"
+        modelButton.text=if(name==null) "Get FP16 model ▾" else "$name ▾"
         effortButton.text=if(effort=="none") "Think off ▾" else "${effort.replaceFirstChar { it.uppercase() }} ▾"
         toolsButton.text=when(mode) { ToolProtocol.Mode.OFF -> "Tools off ▾"; ToolProtocol.Mode.AUTO -> "Auto ▾"; ToolProtocol.Mode.MATH -> "Math ▾"; ToolProtocol.Mode.SEARCH -> "Search ▾" }
         toolsButton.setTextColor(if(mode==ToolProtocol.Mode.OFF) 0xffc4ccc7.toInt() else 0xffaaddbf.toInt())
@@ -147,20 +156,37 @@ class MainActivity : ComponentActivity() {
         if(cancelled.get()) return
         prefs.edit().putString("model",file.name).apply(); ui { selected=file; updateControls(); if(messages.isEmpty())render() }
     }
+    private fun downloadFp16() {
+        if (busy) return
+        task("Finding FP16 GGUF…") {
+            val existing=models.listFiles()?.firstOrNull { it.isFile && ModelCatalog.isFp16(it.name) }
+            if(existing!=null) {
+                load(existing)
+            } else {
+                val url=ModelCatalog.recommended()
+                val file=ModelDownloader.download(url,models) { p ->
+                    if(cancelled.get()) error("Download cancelled")
+                    ui { setStatus("Downloading FP16: ${p.downloaded/1_000_000} MB${if(p.total>0) " / ${p.total/1_000_000} MB" else ""}") }
+                }
+                if(!cancelled.get()) load(file)
+            }
+        }
+    }
     private fun showModels() {
         if(busy)return
-        val files=models.listFiles()?.filter { it.extension.equals("gguf",true) }?.sortedBy { it.name }.orEmpty()
-        val labels=listOf("Download Superintelligence-1 (recommended)","Import GGUF") + files.map { it.name }
+        val files=models.listFiles()?.filter { it.extension.equals("gguf",true) }?.sortedWith(compareBy<File> { !ModelCatalog.isFp16(it.name) }.thenBy { it.name }).orEmpty()
+        val labels=listOf("Download Superintelligence-1 FP16 (recommended)","Import GGUF") + files.map { it.name }
         AlertDialog.Builder(this).setTitle("Model").setItems(labels.toTypedArray()) { _,i -> when(i) {
-            0 -> task("Finding Q4_K_M GGUF…") { val url=ModelCatalog.recommended(); val file=ModelDownloader.download(url,models) { p -> if(cancelled.get()) error("Download cancelled"); ui { setStatus("Downloading model: ${p.downloaded/1_000_000} MB${if(p.total>0) " / ${p.total/1_000_000} MB" else ""}") } }; if(!cancelled.get()) load(file) }
+            0 -> downloadFp16()
             1 -> pick.launch(arrayOf("*/*")); else -> task("Loading model…") { load(files[i-2]) }
         } }.show()
     }
     private fun showThreads() {
         if(busy) return
-        val values=intArrayOf(1,2,4,6)
-        AlertDialog.Builder(this).setTitle("CPU threads").setSingleChoiceItems(arrayOf("1 — compatibility fallback","2 — default","4 — faster","6 — faster"),values.indexOf(threads)) { d,i ->
-            threads=values[i]; prefs.edit().putInt("threads",threads).apply(); updateControls(); d.dismiss()
+        val values=CpuThreads.options()
+        val labels=values.map { n -> when(n) { CpuThreads.preferred() -> "$n — default"; 1 -> "1 — compatibility fallback"; else -> "$n threads" } }
+        AlertDialog.Builder(this).setTitle("CPU threads").setSingleChoiceItems(labels.toTypedArray(),values.indexOf(threads)) { d,i ->
+            threads=values[i]; prefs.edit().putInt("threads_fast",threads).apply(); updateControls(); d.dismiss()
         }.show()
     }
     private fun showEffort() { val values=arrayOf("none","low","medium","high"); AlertDialog.Builder(this).setTitle("Reasoning effort").setSingleChoiceItems(values,values.indexOf(effort)) { d,i -> effort=values[i]; prefs.edit().putString("effort",effort).apply(); updateControls(); d.dismiss() }.show() }
@@ -226,7 +252,7 @@ class MainActivity : ComponentActivity() {
                             val seconds=(now-generationStarted).coerceAtLeast(1)/1000.0
                             val speed=if(generated>0 && seconds>0.25) " · ${String.format(java.util.Locale.US,"%.1f",generated/seconds)} t/s" else ""
                             val phase=if(visible.isBlank() && progress.text.contains("<think>")) "Thinking" else "Generating"
-                            "$phase · $generated/${progress.total} tokens$speed"
+                            "$phase · $generated/${progress.total} tokens$speed · ${currentThreads} CPU"
                         }
                     }
                     ui { if(!cancelled.get()) { setStatus(detail); if(visible.isNotBlank())showPreview(visible) } }

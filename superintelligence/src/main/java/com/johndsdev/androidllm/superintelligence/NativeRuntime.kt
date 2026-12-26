@@ -15,11 +15,11 @@ object NativeRuntime {
     private external fun generateNative(roles: Array<String>, messages: Array<ByteArray>, maxTokens: Int, threads: Int, thinking: Boolean, listener: ProgressListener): ByteArray
     fun generate(
         messages: List<Pair<String, String>>, maxTokens: Int = 128, thinking: Boolean = false,
-        threads: Int = 2, onProgress: (Progress) -> Boolean = { true }
+        threads: Int = CpuThreads.preferred(), onProgress: (Progress) -> Boolean = { true }
     ): String {
         val listener = ProgressListener { stage, completed, total, snapshot ->
             onProgress(Progress(Stage.entries[stage], completed, total, snapshot.toString(Charsets.UTF_8)))
         }
-        return generateNative(messages.map { it.first }.toTypedArray(), messages.map { it.second.toByteArray(Charsets.UTF_8) }.toTypedArray(), maxTokens.coerceIn(1,512), threads.coerceIn(1,6), thinking, listener).toString(Charsets.UTF_8)
+        return generateNative(messages.map { it.first }.toTypedArray(), messages.map { it.second.toByteArray(Charsets.UTF_8) }.toTypedArray(), maxTokens.coerceIn(1,512), CpuThreads.clamp(threads), thinking, listener).toString(Charsets.UTF_8)
     }
 }
