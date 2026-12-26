@@ -5,9 +5,21 @@ object NativeRuntime {
     external fun load(path: String)
     external fun close()
     external fun stop()
-    // Each request uses a fresh context; weights remain resident.
-    private external fun generateNative(roles: Array<String>, messages: Array<ByteArray>, maxTokens: Int, threads: Int, thinking: Boolean): ByteArray
-    fun generate(messages: List<Pair<String, String>>, maxTokens: Int = 384, thinking: Boolean = true): String {
-        return generateNative(messages.map { it.first }.toTypedArray(), messages.map { it.second.toByteArray(Charsets.UTF_8) }.toTypedArray(), maxTokens, Runtime.getRuntime().availableProcessors().coerceIn(1, 6), thinking).toString(Charsets.UTF_8)
+
+    enum class Stage { FORMAT, CONTEXT, PROMPT, GENERATE, DONE }
+    data class Progress(val stage: Stage, val completed: Int, val total: Int, val text: String)
+    fun interface ProgressListener {
+        /** False requests cancellation. Snapshots are complete UTF-8 prefixes, not individual token fragments. */
+        fun onProgress(stage: Int, completed: Int, total: Int, snapshot: ByteArray): Boolean
+    }
+    private external fun generateNative(roles: Array<String>, messages: Array<ByteArray>, maxTokens: Int, threads: Int, thinking: Boolean, listener: ProgressListener): ByteArray
+    fun generate(
+        messages: List<Pair<String, String>>, maxTokens: Int = 128, thinking: Boolean = false,
+        threads: Int = 2, onProgress: (Progress) -> Boolean = { true }
+    ): String {
+        val listener = ProgressListener { stage, completed, total, snapshot ->
+            onProgress(Progress(Stage.entries[stage], completed, total, snapshot.toString(Charsets.UTF_8)))
+        }
+        return generateNative(messages.map { it.first }.toTypedArray(), messages.map { it.second.toByteArray(Charsets.UTF_8) }.toTypedArray(), maxTokens.coerceIn(1,512), threads.coerceIn(1,6), thinking, listener).toString(Charsets.UTF_8)
     }
 }

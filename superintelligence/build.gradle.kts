@@ -10,8 +10,8 @@ android {
         applicationId = "com.johndsdev.androidllm.superintelligence"
         minSdk = 33
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0-experimental"
+        versionCode = 2
+        versionName = "0.1.1-experimental"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk { abiFilters += (project.findProperty("nativeAbi")?.toString() ?: "arm64-v8a").split(",") }
     }
@@ -35,4 +35,5 @@ dependencies {
     testImplementation(libs.junit)
     androidTestImplementation(libs.androidx.junit)
     androidTestImplementation("androidx.test:runner:1.7.0")
+    androidTestImplementation("androidx.test:core:1.7.0")
 }

@@ -44,6 +44,18 @@ jobs:
           cp superintelligence/build/outputs/apk/debug/superintelligence-debug.apk AndroidLLM-SI.apk
           unzip -l AndroidLLM-SI.apk | grep 'lib/arm64-v8a/libsi_runtime.so'
           unzip -l AndroidLLM-SI.apk | grep 'lib/x86_64/libsi_runtime.so'
+      - name: Upload compiled APK candidate (before smoke tests)
+        uses: actions/upload-artifact@v4
+        with:
+          name: AndroidLLM-SI-candidate
+          path: AndroidLLM-SI.apk
+          if-no-files-found: error
+      - name: Upload test APK for ARM emulator
+        uses: actions/upload-artifact@v4
+        with:
+          name: AndroidLLM-SI-test-apk
+          path: superintelligence/build/outputs/apk/androidTest/debug/superintelligence-debug-androidTest.apk
+          if-no-files-found: error
       - name: Retrieve real model for smoke test
         run: |
           python3 - <<'PY'
@@ -76,9 +88,12 @@ jobs:
             adb shell run-as com.johndsdev.androidllm.superintelligence mkdir -p files
             adb shell -T "run-as com.johndsdev.androidllm.superintelligence sh -c 'cat > files/smoke.gguf'" < smoke.gguf
             adb install -r superintelligence/build/outputs/apk/androidTest/debug/superintelligence-debug-androidTest.apk
-            adb shell am instrument -w com.johndsdev.androidllm.superintelligence.test/androidx.test.runner.AndroidJUnitRunner | tee smoke-test.txt
+            adb shell am instrument -w -e class com.johndsdev.androidllm.superintelligence.RuntimeSmokeTest#realModelStreamsAndChatUiFinishes com.johndsdev.androidllm.superintelligence.test/androidx.test.runner.AndroidJUnitRunner | tee smoke-test.txt
             grep -F 'OK (1 test)' smoke-test.txt
+            adb shell am start -W -n com.johndsdev.androidllm.superintelligence/.MainActivity
+            sleep 2
             adb exec-out screencap -p > si-emulator.png
+            adb logcat -d -s AndroidLLM-SI > si-native.log
       - name: Upload emulator evidence
         if: always()
         uses: actions/upload-artifact@v4
@@ -87,6 +102,7 @@ jobs:
           path: |
             smoke-test.txt
             si-emulator.png
+            si-native.log
             superintelligence/build/test-results/**/TEST-*.xml
           if-no-files-found: warn
       - name: Upload verified APK
@@ -95,6 +111,51 @@ jobs:
           name: AndroidLLM-SI-APK
           path: AndroidLLM-SI.apk
           if-no-files-found: error
+  arm-smoke:
+    name: ARM64 emulator inference
+    needs: build-and-test
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: AndroidLLM-SI-APK
+      - uses: actions/download-artifact@v4
+        with:
+          name: AndroidLLM-SI-test-apk
+      - name: Download model for native ARM64 test
+        run: |
+          python3 - <<'PY'
+          import json, urllib.request, urllib.parse
+          repo='plasmova/Superintelligence-1-GGUF'
+          meta=json.load(urllib.request.urlopen('https://huggingface.co/api/models/'+repo,timeout=45))
+          names=[f['rfilename'] for f in meta['siblings'] if f['rfilename'].lower().endswith('.gguf')]
+          name=next((f for f in names if 'q4_k_m' in f.lower()),None) or next(f for f in names if 'q8_0' in f.lower())
+          urllib.request.urlretrieve('https://huggingface.co/'+repo+'/resolve/'+meta['sha']+'/'+urllib.parse.quote(name),'smoke.gguf')
+          with open('smoke.gguf','rb') as f: assert f.read(4)==b'GGUF'
+          PY
+      - name: Test ARM64 Android APK and generation
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          arch: arm64-v8a
+          target: google_apis
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -accel off
+          emulator-boot-timeout: 900
+          script: |
+            adb install -r AndroidLLM-SI.apk
+            adb shell pm path com.johndsdev.androidllm.superintelligence | grep '^package:'
+            adb shell run-as com.johndsdev.androidllm.superintelligence mkdir -p files
+            adb shell -T "run-as com.johndsdev.androidllm.superintelligence sh -c 'cat > files/smoke.gguf'" < smoke.gguf
+            adb install -r superintelligence-debug-androidTest.apk
+            adb shell am instrument -w -e class com.johndsdev.androidllm.superintelligence.RuntimeSmokeTest#armGreeting com.johndsdev.androidllm.superintelligence.test/androidx.test.runner.AndroidJUnitRunner | tee arm-smoke.txt
+            grep -F 'OK (1 test)' arm-smoke.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: AndroidLLM-SI-ARM64-test
+          path: arm-smoke.txt
+          if-no-files-found: warn
   publish:
     needs: build-and-test
     if: github.ref_name == 'superintelligence-experimental'
@@ -112,6 +173,7 @@ jobs:
         run: |
           if gh release view si-experimental >/dev/null 2>&1; then
             gh release upload si-experimental AndroidLLM-SI.apk --clobber
+            gh release edit si-experimental --notes "v0.1.1: refreshed compact OLED UI, live generation, token counters, stop, and conservative selectable CPU threads. x86_64 emulator tested; physical ARM64 phone performance not verified."
           else
-            gh release create si-experimental AndroidLLM-SI.apk --target "$GITHUB_SHA" --prerelease --title 'AndroidLLM SI experimental' --notes 'Separate application ID. CPU-only Superintelligence-1 GGUF, experimental search and calculator. APK passed install and real-model generation on x86_64 Android emulator; ARM64 phone speed not benchmarked.'
+            gh release create si-experimental AndroidLLM-SI.apk --target "$GITHUB_SHA" --prerelease --title 'AndroidLLM SI experimental' --notes 'Separate application ID. CPU-only Superintelligence-1 GGUF, experimental search and calculator. APK passed install, live-token generation, low-effort cancellation, and real chat UI greeting on x86_64 Android emulator; ARM64 phone speed not benchmarked.'
           fi
